@@ -10,6 +10,16 @@
       "ver": "0.4.0",
       "libVer": "1.0.0",
       "md5": "9718caf9f67f9f5952131898cfac68bc"
+    },
+    {
+      "name": "Fenrir Realm (Custom)",
+      "fileName": "FenrirRealmCustom",
+      "imageURL": "https://fenrirealm.com/favicon.ico",
+      "id": 792461085,
+      "lang": "en",
+      "ver": "0.1.0",
+      "libVer": "1.0.0",
+      "md5": "edbec7a776a141f671045ae4a2836882"
     }
   ],
   "styles": []
