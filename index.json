@@ -1,0 +1,16 @@
+{
+  "libraries": [],
+  "scripts": [
+    {
+      "name": "Sky Demon Order (Custom)",
+      "fileName": "SkyDemonOrderCustom",
+      "imageURL": "https://skydemonorder.com/favicon.ico",
+      "id": 792461083,
+      "lang": "en",
+      "ver": "0.1.0",
+      "libVer": "1.0.0",
+      "md5": "626931e6a556d75c5c364783292cb601"
+    }
+  ],
+  "styles": []
+}
