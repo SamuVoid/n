@@ -20,6 +20,16 @@
       "ver": "0.6.0",
       "libVer": "1.0.6",
       "md5": "a64116005e8db10391eb205c6e91820a"
+    },
+    {
+      "name": "Fenrir Realm (Clean Test)",
+      "fileName": "FenrirRealmClean",
+      "imageURL": "https://fenrirealm.com/img/logo/fenrir-logo.png",
+      "id": 792461086,
+      "lang": "en",
+      "ver": "0.7.0",
+      "libVer": "1.0.6",
+      "md5": "8c8e88017219949ca301e007c41c04e6"
     }
   ],
   "styles": []
