@@ -1,7 +1,7 @@
--- {"id":792461085,"ver":"0.5.0","libVer":"1.0.6","author":"Capthehacker99; custom patch","repo":"https://github.com/SamuVoid/n","dep":[]}
+-- {"id":792461085,"ver":"0.6.0","libVer":"1.0.6","author":"Capthehacker99; custom patch","repo":"https://github.com/SamuVoid/n","dep":[]}
 -- Based on FenrirTranslations.lua v1.0.14 by Capthehacker99. GPL-3.0.
 -- Upstream: https://github.com/capthehacker99/ShosetLazyExtensions
--- Modified 2026-12-07: chapter list, legacy URL compatibility and reader diagnostics; see LICENSE-Fenrir.txt.
+-- Modified 2026-12-07: stable novel identities, canonical chapter deduplication and reader diagnostics; see LICENSE-Fenrir.txt.
 local dkjson = Require("dkjson")
 --- Identification number of the extension.
 --- Should be unique. Should be consistent in all references.
@@ -121,17 +121,18 @@ local function getPassage(chapterURL)
     if not ok then
         -- Do not include an arbitrary error body which might contain sensitive data.
         local status = tostring(obj):match("[Hh][Tt][Tt][Pp][^%d]*(%d%d%d)")
-        error("Fenrir Realm v0.5.0: chapter request failed" .. (status and " (HTTP " .. status .. ")" or "") .. "; URL=" .. url)
+        error("Fenrir Realm v0.6.0: chapter request failed" .. (status and " (HTTP " .. status .. ")" or "") .. "; URL=" .. url)
     end
     local content = type(obj) == "table" and obj.content or nil
-    if type(content) ~= "string" and type(obj) == "table" and type(obj.data) == "table" then
+    if (type(content) ~= "string" or not content:find("%S")) and type(obj) == "table" and type(obj.data) == "table" then
         content = obj.data.content
     end
-    if type(content) ~= "string" and type(obj) == "table" and type(obj.chapter) == "table" then
+    if (type(content) ~= "string" or not content:find("%S")) and type(obj) == "table" and type(obj.chapter) == "table" then
         content = obj.chapter.content
     end
     if type(content) ~= "string" or not content:find("%S") then
-        error("Fenrir Realm v0.5.0: no chapter HTML; URL=" .. url .. "; " .. contentShape(obj))
+        local webURL = url:gsub("/api/new/v2/", "/")
+        error("Fenrir Realm v0.6.0: API returned no readable chapter text. Check the chapter in WebView and complete any normal verification there. URL=" .. webURL .. "; " .. contentShape(obj))
     end
     -- Keep upstream's HTML rendering behavior; no challenge or access bypass.
     local htmlElement = Document(content)
@@ -170,6 +171,64 @@ local function b64dec(data)
     end))
 end
 
+local function urlEncode(str)
+    if str then
+        str = str:gsub("\n", "\r\n")
+        str = str:gsub("([^%w %-%_%.%~])", function(c)
+            return ("%%%02X"):format(string.byte(c))
+        end)
+        str = str:gsub(" ", "+")
+    end
+    return str
+end
+
+
+local function canonicalNovelURL(link)
+    if type(link) ~= "string" then error("Fenrir Realm: invalid novel URL") end
+    local path = link:gsub("^https://fenrirealm%.com/", ""):gsub("^/", ""):gsub("[?#].*$", ""):gsub("/$", "")
+    if not path:match("^series/[%w_%%%-]+$") then error("Fenrir Realm: invalid series path") end
+    return path
+end
+
+local function findMetadata(obj, slug)
+    if type(obj) ~= "table" then return nil end
+    if obj.slug == slug and type(obj.title) == "string" then return obj end
+    for _, key in ipairs({"data", "series"}) do
+        local v = obj[key]
+        if type(v) == "table" then
+            if v.slug == slug and type(v.title) == "string" then return v end
+            for _, row in ipairs(v) do
+                if type(row) == "table" and row.slug == slug and type(row.title) == "string" then return row end
+            end
+        end
+    end
+    return nil
+end
+
+local function getNovelMetadata(novelURL, path)
+    local slug = path:match("^series/(.+)$")
+    -- Old saved entries can still be opened without changing their chapter keys.
+    local encoded = novelURL:match("#(.+)$")
+    if encoded then
+        local ok, old = pcall(function() return dkjson.decode(b64dec(encoded)) end)
+        if ok and type(old) == "table" and old.slug == slug then return old end
+    end
+    local ok, obj = pcall(dkjson.GET, expandURL("api/new/v2/" .. path))
+    if ok then
+        local found = findMetadata(obj, slug)
+        if found then return found end
+    end
+    -- Fallback to the already used public catalogue search.
+    local query = urlEncode((slug:gsub("%-", " ")))
+    local okSearch, result = pcall(dkjson.GET, expandURL("api/new/v2/series?page=1&per_page=25&status=any&order=latest&search=" .. query))
+    if okSearch then
+        local found = findMetadata(result, slug)
+        if found then return found end
+    end
+    -- Do not fail a valid chapter list just because novel metadata is unavailable.
+    return {slug=slug, title=(slug:gsub("%-", " ")), tags={}, genres={}}
+end
+
 --- Load info on a novel.
 ---
 --- Required.
@@ -178,9 +237,9 @@ end
 --- @return NovelInfo
 local function parseNovel(novelURL)
     --- Novel page, extract info from it.
-    local data = dkjson.decode(b64dec(novelURL:match(".+#(.+)$")))
-    local chapter_data = dkjson.GET(expandURL("api/new/v2/series/" .. data.slug .. "/chapters"))
-    local raw_url = novelURL:match("(.+)#.+$")
+    local raw_url = canonicalNovelURL(novelURL)
+    local data = getNovelMetadata(novelURL, raw_url)
+    local chapter_data = dkjson.GET(expandURL("api/new/v2/" .. raw_url .. "/chapters"))
     local chapters = {}
     -- Keep all advertised chapters in the list. The publisher's normal API
     -- determines whether the chapter is readable when it is opened.
@@ -191,15 +250,16 @@ local function parseNovel(novelURL)
     local entries, seen = {}, {}
     for _, v in pairs(rows) do
         if type(v) == "table" and (v.slug or v.number) and (v.name or v.title) then
-            local slug = tostring(v.slug or v.number)
-            if not seen[slug] then
-                seen[slug] = true
+            local slug = tostring(v.slug ~= "" and v.slug or v.number or "")
+            local link = "api/new/v2/" .. raw_url .. "/" .. slug
+            if slug ~= "" and not slug:find("[/#?]") and not seen[link] then
+                seen[link] = true
                 local title = v.name or v.title
                 if v.locked == true or (type(v.locked) == "table" and (tonumber(v.locked.price) or 0) > 0) then
                     title = "[May require purchase] " .. title
                 end
                 entries[#entries+1] = { order = tonumber(v.index) or tonumber(v.number) or 0,
-                    title = title, link = "api/new/v2/" .. raw_url .. "/" .. slug }
+                    title = title, link = link }
             end
         end
     end
@@ -211,11 +271,11 @@ local function parseNovel(novelURL)
         chapters[#chapters+1] = NovelChapter(v)
     end
     local tags = {}
-    for _, v in next, data.tags or data.genres do
+    for _, v in next, data.tags or data.genres or {} do
         table.insert(tags, v.name)
     end
     local genres = {}
-    for _, v in next, data.genres do
+    for _, v in next, data.genres or {} do
         table.insert(genres, v.name)
     end
     return NovelInfo({
@@ -233,43 +293,39 @@ end
 local function getListing(data)
     local page = data[PAGE]
     local data = dkjson.GET(expandURL("api/new/v2/series?page=" .. page .. "&per_page=25&status=any&order=latest"))
-    local chapters = {}
+    local chapters, seen = {}, {}
     for _, v in next, data.data do
+        if type(v.slug) == "string" and v.slug ~= "" and not seen[v.slug] then
+        seen[v.slug] = true
         table.insert(chapters, Novel {
             title = v.title,
-            link = "series/" .. v.slug .. "#" .. b64enc(dkjson.encode(v)),
+            link = "series/" .. v.slug,
             imageURL = v.cover and expandURL(shrinkURL(v.cover)) or imageURL,
             alternativeTitles = v.alt_title and { v.alt_title } or nil,
             description = v.description
         })
+        end
     end
     return chapters
 end
 
-local function urlEncode(str)
-    if str then
-        str = str:gsub("\n", "\r\n")
-        str = str:gsub("([^%w %-%_%.%~])", function(c)
-            return ("%%%02X"):format(string.byte(c))
-        end)
-        str = str:gsub(" ", "+")
-    end
-    return str
-end
 
 local function search(data)
     local query = data[QUERY]
     local page = data[PAGE]
     local data = dkjson.GET(expandURL("api/new/v2/series?page=" .. page .. "&per_page=25&status=any&order=latest&search=" .. urlEncode(query)))
-    local chapters = {}
+    local chapters, seen = {}, {}
     for _, v in next, data.data do
+        if type(v.slug) == "string" and v.slug ~= "" and not seen[v.slug] then
+        seen[v.slug] = true
         table.insert(chapters, Novel {
             title = v.title,
-            link = "series/" .. v.slug .. "#" .. b64enc(dkjson.encode(v)),
+            link = "series/" .. v.slug,
             imageURL = v.cover and expandURL(shrinkURL(v.cover)) or imageURL,
             alternativeTitles = v.alt_title and { v.alt_title } or nil,
             description = v.description
         })
+        end
     end
     return chapters
 end
