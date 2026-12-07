@@ -1,7 +1,7 @@
--- {"id":792461085,"ver":"0.4.0","libVer":"1.0.6","author":"Capthehacker99; custom patch","repo":"https://github.com/SamuVoid/n","dep":[]}
+-- {"id":792461085,"ver":"0.5.0","libVer":"1.0.6","author":"Capthehacker99; custom patch","repo":"https://github.com/SamuVoid/n","dep":[]}
 -- Based on FenrirTranslations.lua v1.0.14 by Capthehacker99. GPL-3.0.
 -- Upstream: https://github.com/capthehacker99/ShosetLazyExtensions
--- Modified 2026-12-07: chapter list and reader diagnostics; see LICENSE-Fenrir.txt.
+-- Modified 2026-12-07: chapter list, legacy URL compatibility and reader diagnostics; see LICENSE-Fenrir.txt.
 local dkjson = Require("dkjson")
 --- Identification number of the extension.
 --- Should be unique. Should be consistent in all references.
@@ -81,30 +81,61 @@ end
 ---
 --- @param chapterURL string The chapters shrunken URL.
 --- @return string Strings in lua are byte arrays. If you are not outputting strings/html you can return a binary stream.
-local function getPassage(chapterURL)
-    local url = expandURL(chapterURL)
+-- Accept both the older web-reader links and the current API links.
+local function chapterAPIURL(link)
+    if type(link) ~= "string" then error("Fenrir Realm: invalid chapter URL") end
+    local relative = link:gsub("^https://fenrirealm%.com/", ""):gsub("^/", "")
+    relative = relative:gsub("[?#].*$", "")
+    relative = relative:gsub("^api/new/v2/", "")
+    if not relative:match("^series/[^/]+/[^/]+/?$") then
+        error("Fenrir Realm: unexpected saved chapter URL. Refresh the novel chapter list.")
+    end
+    return baseURL .. "api/new/v2/" .. relative:gsub("/$", "")
+end
 
-    -- Use the original public chapter API. Do not retry access challenges or
-    -- purchase-protected content through alternate endpoints.
+-- Only report expected field types and lengths, never response bodies,
+-- credentials, cookies, or verification tokens.
+local function contentShape(obj)
+    if type(obj) ~= "table" then return "response=" .. type(obj) end
+    local function kind(v)
+        if type(v) == "string" then return "string(" .. #v .. " bytes)" end
+        return type(v)
+    end
+    local fields = {"content", "data", "chapter", "content_format", "content_cid",
+        "content_scheme", "locked", "message", "error", "word_count", "verification", "captcha"}
+    local out = {}
+    for _, k in ipairs(fields) do
+        if obj[k] ~= nil then out[#out+1] = k .. "=" .. kind(obj[k]) end
+    end
+    if type(obj.data) == "table" then out[#out+1] = "data.content=" .. kind(obj.data.content) end
+    if type(obj.chapter) == "table" then out[#out+1] = "chapter.content=" .. kind(obj.chapter.content) end
+    if type(obj.locked) == "table" and type(obj.locked.price) == "number" then
+        out[#out+1] = "price=" .. tostring(obj.locked.price)
+    end
+    return #out > 0 and table.concat(out, ", ") or "no recognized chapter fields"
+end
+
+local function getPassage(chapterURL)
+    local url = chapterAPIURL(chapterURL)
     local ok, obj = pcall(dkjson.GET, url)
     if not ok then
-        local message = tostring(obj)
-        error("Fenrir Realm chapter request failed: " .. message)
+        -- Do not include an arbitrary error body which might contain sensitive data.
+        local status = tostring(obj):match("[Hh][Tt][Tt][Pp][^%d]*(%d%d%d)")
+        error("Fenrir Realm v0.5.0: chapter request failed" .. (status and " (HTTP " .. status .. ")" or "") .. "; URL=" .. url)
     end
-    if type(obj) ~= "table" then
-        error("Fenrir Realm: expected chapter JSON; check the same chapter on the official website.")
-    end
-    local content = obj.content
-    if type(content) ~= "string" and type(obj.data) == "table" then
+    local content = type(obj) == "table" and obj.content or nil
+    if type(content) ~= "string" and type(obj) == "table" and type(obj.data) == "table" then
         content = obj.data.content
     end
-    if type(content) ~= "string" or not content:find("%S") then
-        local message = type(obj.message) == "string" and obj.message or
-            (type(obj.error) == "string" and obj.error or "no readable content returned")
-        error("Fenrir Realm: " .. message .. ". Check the chapter on the official website for payment or verification requirements.")
+    if type(content) ~= "string" and type(obj) == "table" and type(obj.chapter) == "table" then
+        content = obj.chapter.content
     end
+    if type(content) ~= "string" or not content:find("%S") then
+        error("Fenrir Realm v0.5.0: no chapter HTML; URL=" .. url .. "; " .. contentShape(obj))
+    end
+    -- Keep upstream's HTML rendering behavior; no challenge or access bypass.
     local htmlElement = Document(content)
-    htmlElement:select("[aria-hidden=\"true\"]"):remove()
+    htmlElement:select('[aria-hidden="true"]'):remove()
     return pageOfElem(htmlElement, true)
 end
 
