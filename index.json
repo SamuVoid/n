@@ -14,12 +14,12 @@
     {
       "name": "Fenrir Realm (Custom)",
       "fileName": "FenrirRealmCustom",
-      "imageURL": "https://fenrirealm.com/favicon.ico",
+      "imageURL": "https://fenrirealm.com/img/logo/fenrir-logo.png",
       "id": 792461085,
       "lang": "en",
-      "ver": "0.3.0",
-      "libVer": "1.0.0",
-      "md5": "8c9345d19cbbce66360295eba24c7c3d"
+      "ver": "0.4.0",
+      "libVer": "1.0.6",
+      "md5": "0fde15fca592aedb85632b7dc3225276"
     }
   ],
   "styles": []
